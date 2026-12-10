@@ -16,7 +16,9 @@
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/fx.css">
   <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/fx.js"></script>
   <!-- 방문 통계 (Vercel Web Analytics: 쿠키 없음, 같은 도메인에서만 불러옴) -->
   <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -31,7 +33,7 @@
         <div class="title-wrap">
           <div class="logo">
             <h1><span class="l1">뻥!</span><span class="l2">승부차기</span></h1>
-            <p class="tagline">손으로 방향을 고르고<br>발로 뻥! 차서 골인</p>
+            <p class="tagline" data-rotate="구석으로 차면\n*보너스* 점수!|세게 찰수록\n공이 *높이* 날아요|키퍼를 피해서\n*골인!*">손으로 방향을 고르고<br>발로 뻥! 차서 골인</p>
           </div>
           <form id="start-form" class="card start-card" novalidate autocomplete="off">
             <label for="team" class="lbl">팀 이름 <small>(실명 대신 별명으로!)</small></label>
@@ -125,11 +127,11 @@
             <div class="res-title">경기 끝!</div>
             <div class="res-team" id="res-team"></div>
             <div class="res-stage" id="res-goals"></div>
-            <div class="res-score" id="res-score">0</div>
+            <div class="res-score" id="res-score" data-countup>0</div>
             <ul class="res-break">
-              <li><span>⚽ 골</span><b id="res-goal"></b></li>
-              <li><span>🎯 구석 슛</span><b id="res-corner"></b></li>
-              <li><span>🔥 최고 연속 골</span><b id="res-streak"></b></li>
+              <li><span>⚽ 골</span><b id="res-goal" data-countup></b></li>
+              <li><span>🎯 구석 슛</span><b id="res-corner" data-countup></b></li>
+              <li><span>🔥 최고 연속 골</span><b id="res-streak" data-countup></b></li>
               <li><span>✋ 선방 당함</span><b id="res-save"></b></li>
             </ul>
             <div class="res-online" id="res-online" aria-live="polite"></div>
