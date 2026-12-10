@@ -2,6 +2,7 @@
 //  ✨ 별가루: 버튼을 누르면 누른 자리에서 반짝 (React Bits 'Click Spark'를 바닐라 JS로 옮김)
 //  🔢 점수 올라가기: 결과 화면이 열릴 때 data-countup 붙은 칸의 숫자가 0부터 올라감 ('Count Up')
 //  🔄 돌아가는 글자: data-rotate="문구1|문구2" 를 붙이면 원래 문구와 번갈아 한 글자씩 바뀜 ('Rotating Text')
+//  🏠 게임 목록: data-portal 붙은 버튼 → 아빠표 게임 포털로
 //
 // 원칙: 카메라 인식 성능 때문에 게임하는 동안(body[data-screen] = play·lobby 등)에는 아무 효과도 안 냄.
 //       첫 화면·결과 화면에서만. 움직임 줄이기 설정(prefers-reduced-motion)이면 효과 끔.
@@ -191,6 +192,16 @@ function setupRotate(el) {
     setTimeout(() => { if (out.isConnected) out.remove(); }, 380);
   }, el.dataset.rotateMs ? Math.max(1500, Number(el.dataset.rotateMs)) : ROT_MS);
 }
+
+// ───────── 🏠 게임 목록(아빠표 게임 포털)으로 돌아가기 ─────────
+// data-portal 붙은 버튼을 누르면 포털로. 주소를 바꾸려면 data-portal="주소"
+const PORTAL = 'https://appagames.vercel.app/';
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-portal]');
+  if (!b) return;
+  const url = b.dataset.portal && /^https:\/\//.test(b.dataset.portal) ? b.dataset.portal : PORTAL;
+  setTimeout(() => location.assign(url), reduce.matches ? 0 : 160);   // 별가루가 잠깐 보이게
+});
 
 // ───────── 시작 ─────────
 function init() {
