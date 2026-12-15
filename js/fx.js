@@ -195,7 +195,8 @@ function setupRotate(el) {
 
 // ───────── 🏠 게임 목록(아빠표 게임 포털)으로 돌아가기 ─────────
 // data-portal 붙은 버튼을 누르면 포털로. 주소를 바꾸려면 data-portal="주소"
-const PORTAL = 'https://appagames.vercel.app/';
+// 포털 안(/play/<게임>/)에서 열렸으면 같은 주소의 첫 화면으로 (앱에서 주소 바가 안 뜨게)
+const PORTAL = location.pathname.startsWith('/play/') ? '/' : 'https://movejam.app/';
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-portal]');
   if (!b) return;
