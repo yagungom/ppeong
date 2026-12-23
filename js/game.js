@@ -3,8 +3,8 @@ import { CONFIG, RULES, DIFFICULTY, KICK } from './config.js';
 import { TAU, clamp, lerp, rand, choice, easeOutBack, easeOutCubic, formatNum } from './util.js';
 import { KickDetector, heightOf, HEIGHT_LABEL } from './kick.js';
 
-const FONT = 'system-ui, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif';
-const INK = '#2b2140';
+const FONT = 'Pretendard, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif';
+const INK = '#12264f';
 export const DIRS = ['left', 'center', 'right'];
 export const DIR_LABEL = { left: '왼쪽', center: '가운데', right: '오른쪽' };
 const DIR_COLOR = { left: '#ff6b6b', center: '#ffd93d', right: '#4d96ff' };
@@ -31,7 +31,6 @@ export class Engine {
     this.parts = []; this.texts = []; this.rings = [];
     this.retryTarget = null; this.retryProg = 0;
     this.cb = {}; this.debug = false;
-    this.bg = buildStadium(this.W, this.H);
     this.kicker = new KickDetector(KICK.normal, KICK);
     this.kicker.onKick = (ev) => this._onCameraKick(ev);
     this.keeper = { x: 640, y: KEEPER_STAND_Y, rot: 0, gl: null, gr: null, dive: null };
@@ -40,6 +39,7 @@ export class Engine {
     window.addEventListener('keydown', (e) => this._onKey(e));
     this._last = performance.now();
     this.reset();
+    this.resize(this.W, this.H);
     this._raf = requestAnimationFrame(this._frame);
   }
 
@@ -68,7 +68,30 @@ export class Engine {
     if (input?.kind === 'camera') input.onPose = (bodies, t) => this.kicker.push(bodies, t);
     if (input?.kind === 'touch') input.onRelease = (r) => this._onSwipe(r);
   }
-  resize() { /* 16:9 고정 */ }
+
+  // ── 화면 크기 ──
+  //  경기장 좌표는 늘 1280×720(this.W·H). 화면(캔버스)이 16:9가 아니면 골대와 공이 다 보이게 맞추고 남는 곳은 하늘·관중석·잔디로 채움
+  //  화면 좌표 = 경기장 좌표 × view.s + (view.x, view.y)
+  resize(VW, VH) {
+    VW = Math.round(VW); VH = Math.round(VH);
+    if (VW === this.VW && VH === this.VH) return;
+    this.VW = VW; this.VH = VH; this.cv.width = VW; this.cv.height = VH; this.bgKey = '';
+    this._updateView();
+  }
+  get portrait() { return this.VH > this.VW; }
+  _updateView() {
+    const { VW, VH, portrait } = this, title = this.state === 'title';
+    let s, x, y;
+    if (title) { // 첫 화면: 골대를 크게. 가로 화면은 제목이 골대 안에, 세로 화면은 제목 위에
+      s = portrait ? VW / 520 : VH / 360; x = VW / 2 - 640 * s; y = portrait ? VH * 0.115 - GOAL.top * s : -57 * s;
+    } else if (portrait) { s = Math.min(VW / 600, VH / 720); x = VW / 2 - 640 * s; y = (VH - 720 * s) * 0.55; }
+    else { s = 1; x = (VW - 1280) / 2; y = 0; }
+    this.view = { s, x, y };
+    const key = `${VW}x${VH}${title}`;
+    if (key !== this.bgKey) { this.bgKey = key; this.bg = buildStadium(VW, VH, this.view); }
+  }
+  // 폰에서 가운데 글자가 화면보다 넓지 않게
+  _fitW(w) { return Math.min(1, (this.VW - 30) / w); }
 
   // ── 카메라 속 사람 → 화면 좌표 (사람은 조금 줄여서 화면 아래쪽에 그림) ──
   get personRect() {
@@ -80,13 +103,13 @@ export class Engine {
   // 화면 위 동그라미(x, y, r)에 손이 닿았나 (폰 모드는 손가락)
   handHit(x, y, r) {
     const inp = this.input; if (!inp) return false;
-    if (inp.kind !== 'camera') return inp.hitTest(x, y, r);
+    if (inp.kind !== 'camera') { const v = this.view; return inp.hitTest(x * v.s + v.x, y * v.s + v.y, r * v.s); }
     const R = this.personRect;
     return inp.hitTest((x - R.x) / R.s, (y - R.y) / R.s, r / R.s, 2);
   }
 
-  showTitle() { this.reset(); this.state = 'title'; }
-  enterLobby() { this.reset(); this.state = 'lobby'; this.input?.reselect?.(); this.emit('state', 'lobby'); }
+  showTitle() { this.reset(); this.state = 'title'; this._updateView(); }
+  enterLobby() { this.reset(); this.state = 'lobby'; this._updateView(); this.input?.reselect?.(); this.emit('state', 'lobby'); }
   startCountdown() {
     if (this.state !== 'lobby') return;
     this.reset(); this.state = 'countdown'; this.countT = 3.999; this._lastBeep = 4;
@@ -221,8 +244,9 @@ export class Engine {
   }
 
   // 폰 모드: 풍선을 톡 눌러 방향 → 공을 위로 휙 밀면 슛 (밀어 올린 속도 = 세기, 그냥 톡 누르면 땅볼)
-  _onSwipe(r) {
+  _onSwipe(q) {
     if (this.state !== 'play') return;
+    const v = this.view, r = { x0: (q.x0 - v.x) / v.s, y0: (q.y0 - v.y) / v.s, x: (q.x - v.x) / v.s, y: (q.y - v.y) / v.s, vx: q.vx / v.s, vy: q.vy / v.s }; // 화면 → 경기장 좌표
     if (this.phase === 'aim') {
       const b = this.balloons().find((q) => Math.hypot(r.x - q.x, r.y - q.y) < q.r + 24 || Math.hypot(r.x0 - q.x, r.y0 - q.y) < q.r + 24);
       if (b) this.chooseAim(b.dir);
@@ -367,8 +391,8 @@ export class Engine {
     if (this.demoIn > 0) return;
     if (!this.ball || this.ball.done) {
       this.ballPos = { x: 640 + rand(-120, 120), y: 640 };
-      this.shoot(rand(0, 1), { demo: true, dir: choice(DIRS) });
-      this.demoIn = 2.8;
+      this.shoot(rand(0.25, 1), { demo: true, dir: choice(this.portrait ? DIRS : ['left', 'right']) }); // 가로 화면은 제목 양옆으로
+      this.demoIn = 2.4;
     }
   }
 
@@ -452,10 +476,11 @@ export class Engine {
 
   // ── 그리기 ──
   render(now) {
-    const c = this.ctx, W = this.W, H = this.H, inp = this.input;
+    const c = this.ctx, inp = this.input, v = this.view;
     c.save();
     if (this.shake > 0) c.translate(rand(-1, 1) * this.shake * 22, rand(-1, 1) * this.shake * 22);
-    c.drawImage(this.bg, 0, 0, W, H);
+    c.drawImage(this.bg, 0, 0);
+    c.translate(v.x, v.y); c.scale(v.s, v.s); // 여기부터 경기장 좌표
     this._drawNet(c);
     if (this.ball?.inNet) this._drawBall(c, this.ball);
     this._drawPosts(c);
@@ -653,10 +678,9 @@ export class Engine {
     for (let i = 0; i < n * 2; i++) { const a = -Math.PI / 2 + i * Math.PI / n, rr = i % 2 ? r : R; c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
     c.closePath();
   }
-  _panel(c, x, y, w, h, r = 22, fill = 'rgba(255,255,255,0.92)') {
-    c.fillStyle = 'rgba(30,20,60,0.35)'; c.beginPath(); c.roundRect(x, y + 5, w, h, r); c.fill();
+  _panel(c, x, y, w, h, r = 22, fill = '#fff') {
+    c.fillStyle = 'rgba(18,38,79,0.28)'; c.beginPath(); c.roundRect(x, y + 5, w, h, r); c.fill();
     c.fillStyle = fill; c.beginPath(); c.roundRect(x, y, w, h, r); c.fill();
-    c.lineWidth = 4; c.strokeStyle = INK; c.stroke();
   }
   _text(c, s, x, y, size, color = INK, align = 'center', weight = 900, outline = null) {
     c.font = `${weight} ${size}px ${FONT}`; c.textAlign = align; c.textBaseline = 'middle';
@@ -666,21 +690,22 @@ export class Engine {
 
   // ── HUD: 왼쪽 점수, 오른쪽 슛 기록 ──
   _drawHud(c, now) {
+    // 화면 좌표 (폰 세로에서도 두 판이 나란히 들어감)
     this._panel(c, 16, 14, 260, 104, 26);
-    this._text(c, '점수', 40, 44, 26, '#7a6b8f', 'left', 800);
+    this._text(c, '점수', 40, 44, 26, '#4f6489', 'left', 800);
     this._text(c, formatNum(this.points), 40, 88, 50, INK, 'left');
-    if (this.streak >= 2 && this.state === 'play') this._text(c, `🔥${this.streak}연속`, 258, 44, 24, '#ff6b6b', 'right', 900);
-    const n = RULES.SHOTS, step = 37, pw = n * step + 40, x0 = this.W - pw - 16;
+    if (this.streak >= 2 && this.state === 'play') this._text(c, `${this.streak}연속`, 258, 44, 24, '#ff6b6b', 'right', 900);
+    const n = RULES.SHOTS, step = 37, pw = n * step + 40, x0 = this.VW - pw - 16;
     this._panel(c, x0, 14, pw, 104, 26);
-    const goalsTxt = `${this.difficulty === 'baby' ? '🍼 ' : ''}골 ${this.goals} / 슛 ${this.results.length}`;
-    this._text(c, goalsTxt, x0 + 24, 44, 26, '#7a6b8f', 'left', 800);
+    const goalsTxt = `골 ${this.goals} / 슛 ${this.results.length}${this.difficulty === 'baby' ? ' · 아기' : ''}`;
+    this._text(c, goalsTxt, x0 + 24, 44, 26, '#4f6489', 'left', 800);
     for (let i = 0; i < n; i++) {
       const x = x0 + 20 + step * (i + 0.5), y = 88, r = this.results[i];
       const cur = i === this.results.length && this.state === 'play';
       c.beginPath(); c.arc(x, y, 14 * (cur ? 1 + 0.12 * Math.sin(now / 130) : 1), 0, TAU);
-      c.fillStyle = r === 'goal' ? '#6bcb77' : r ? '#ff6b6b' : cur ? '#fff3b0' : '#ece4f7'; c.fill();
-      c.lineWidth = 2.5; c.strokeStyle = r ? INK : '#cfc3e0'; c.stroke();
-      if (r) this._text(c, r === 'goal' ? '✓' : '✕', x, y + 1, 20, '#ffffff');
+      c.fillStyle = r === 'goal' ? '#6bcb77' : r ? '#ff6b6b' : cur ? '#fff3b0' : '#e0ebfa'; c.fill();
+      c.lineWidth = 2.5; c.strokeStyle = r ? INK : '#bcd0ea'; c.stroke();
+      if (r) this._text(c, r === 'goal' ? '○' : '×', x, y + 1, 20, '#ffffff');
     }
   }
 
@@ -697,21 +722,23 @@ export class Engine {
       } else msg = late ? '공을 손가락으로 위로 휙 밀어요! 빠를수록 높이' : `${DIR_LABEL[this.aim]}으로! 공을 위로 휙 밀어요`;
     }
     if (!msg) return;
-    const tw = Math.min(this.W - 60, msg.length * 32 + 90);
-    const y = this.H - 104 + (this.phase === 'kick' ? Math.sin(now / 200) * 3 : 0);
+    const v = this.view, tw = msg.length * 32 + 90, k = this._fitW(tw), by = this.ballPos.y * v.s + v.y; // by = 공의 화면 높이
+    let y = this.portrait ? Math.min(this.VH - 200, by + 95) : this.VH - 104 + (this.phase === 'kick' ? Math.sin(now / 200) * 3 : 0);
     // 슛 차례에는 공과 겹치지 않게 공 위쪽에
-    const py = this.phase === 'kick' && this.ballPos.y > this.H - 190 ? Math.min(452, this.ballPos.y - 150) : y;
-    this._panel(c, (this.W - tw) / 2, py, tw, 76, 38, 'rgba(255,255,255,0.94)');
-    this._text(c, msg, this.W / 2, py + 39, 32);
+    if (!this.portrait && this.phase === 'kick' && this.ballPos.y > this.H - 190) y = Math.min(452, this.ballPos.y - 150);
+    c.save(); c.translate(this.VW / 2, y); c.scale(k, k);
+    this._panel(c, -tw / 2, 0, tw, 76, 38);
+    this._text(c, msg, 0, 39, 32);
+    c.restore();
   }
 
   // 방금 찬 세기 (땅볼·중간·높게) — 아이도 "세게 찼다!"를 볼 수 있게
   _drawPowerGauge(c) {
-    const k = this.lastKick, x = this.W - 112, y = 170, h = 300;
+    const k = this.lastKick, x = this.VW - 112, y = this.portrait ? 136 : 170, h = this.portrait ? 230 : 300;
     this._panel(c, x, y, 86, h + 70, 24);
-    this._text(c, '세기', x + 43, y + 26, 24, '#7a6b8f', 'center', 800);
+    this._text(c, '세기', x + 43, y + 26, 24, '#4f6489', 'center', 800);
     const gx = x + 26, gy = y + 50, gw = 34, gh = h - 34;
-    c.fillStyle = '#ece4f7'; c.beginPath(); c.roundRect(gx, gy, gw, gh, 12); c.fill();
+    c.fillStyle = '#e0ebfa'; c.beginPath(); c.roundRect(gx, gy, gw, gh, 12); c.fill();
     const p = k.over ? 1 : k.power, fh = gh * Math.max(0.06, p);
     c.fillStyle = k.over ? '#ff6b6b' : p > 0.67 ? '#ff9f1c' : p > 0.34 ? '#ffd93d' : '#6bcb77';
     c.beginPath(); c.roundRect(gx, gy + gh - fh, gw, fh, 12); c.fill();
@@ -721,12 +748,12 @@ export class Engine {
 
   _drawLobby(c, now) {
     const inp = this.input, B = this.lobbyBubble(), bob = Math.sin(now / 400) * 8;
-    this._panel(c, 340, 20, 600, 60, 30);
-    this._text(c, `⚽ 승부차기 ${RULES.SHOTS}번!${this.difficulty === 'baby' ? ' 🍼' : ''}`, 640, 51, 34);
-    c.save(); c.translate(B.x, B.y + bob);
+    const v = this.view, cx = this.VW / 2;
+    this._panel(c, cx - 300, 20, 600, 60, 30);
+    this._text(c, `승부차기 ${RULES.SHOTS}번!${this.difficulty === 'baby' ? ' · 아기' : ''}`, cx, 51, 34);
+    c.save(); c.translate(B.x * v.s + v.x, (B.y + bob) * v.s + v.y); c.scale(v.s, v.s);
     c.fillStyle = 'rgba(255,255,255,0.35)'; c.beginPath(); c.arc(0, 0, B.r + 14, 0, TAU); c.fill();
     c.fillStyle = '#ffd93d'; c.beginPath(); c.arc(0, 0, B.r, 0, TAU); c.fill();
-    c.lineWidth = 6; c.strokeStyle = INK; c.stroke();
     if (this.startProg > 0) { c.lineWidth = 16; c.strokeStyle = '#ff6b6b'; c.lineCap = 'round'; c.beginPath(); c.arc(0, 0, B.r + 2, -Math.PI / 2, -Math.PI / 2 + TAU * this.startProg); c.stroke(); }
     this._text(c, inp?.kind === 'camera' ? '손으로' : '눌러서', 0, -16, 28);
     this._text(c, '시작!', 0, 22, 42, '#ff4d6d');
@@ -742,15 +769,17 @@ export class Engine {
       else msg = '준비 완료! 손을 들어 노란 풍선을 터치하면 시작';
     } else msg = '풍선을 눌러서 시작! (폰 모드)';
     // 아래 모서리 버튼(카메라 바꾸기·바로 시작)과 겹치지 않게 조금 위에
-    const tw = Math.min(this.W - 60, msg.length * 31 + 90);
-    this._panel(c, (this.W - tw) / 2, this.H - 190, tw, 72, 36, 'rgba(255,255,255,0.94)');
-    this._text(c, msg, this.W / 2, this.H - 153, 31);
+    const tw = msg.length * 31 + 90, k = this._fitW(tw);
+    c.save(); c.translate(cx, this.VH - 190); c.scale(k, k);
+    this._panel(c, -tw / 2, 0, tw, 72, 36);
+    this._text(c, msg, 0, 37, 31);
+    c.restore();
   }
 
   _drawCountdown(c) {
     const n = Math.ceil(this.countT), f = this.countT - Math.floor(this.countT);
     const s = 1 + (1 - f) * 0.15 + easeOutBack(Math.min(1, (1 - f) * 3)) * 0.2;
-    c.save(); c.translate(this.W / 2, this.H / 2);
+    c.save(); c.translate(this.VW / 2, this.VH / 2);
     c.save(); c.scale(s, s); this._text(c, String(n), 0, 0, 220, '#ffd93d', 'center', 900, INK); c.restore();
     this._text(c, '준비~', 0, 150, 46, '#fff', 'center', 900, INK);
     c.restore();
@@ -759,7 +788,7 @@ export class Engine {
   _drawBanner(c) {
     const b = this.banner, k = b.t / b.max;
     const s = easeOutBack(Math.min(1, k * 4)), a = 1 - Math.max(0, (k - 0.7) / 0.3);
-    c.save(); c.globalAlpha = a; c.translate(this.W / 2, this.state === 'play' ? 500 : this.H * 0.47); c.scale(s, s);
+    c.save(); c.globalAlpha = a; c.translate(this.VW / 2, this.state === 'play' ? 500 * this.view.s + this.view.y : this.VH * 0.47); c.scale(s * this._fitW(800), s * this._fitW(800));
     this._text(c, b.text, 0, 0, 96, '#ffd93d', 'center', 900, INK);
     if (b.sub) this._text(c, b.sub, 0, 82, 44, '#ffffff', 'center', 900, INK);
     c.restore();
@@ -776,7 +805,7 @@ export class Engine {
     const cl = this.input.close, p = this.toScreen(cl.x, cl.y);
     const bw = 380, bh = 86, x = clamp(p.x - bw / 2, 20, this.W - bw - 20), y = clamp(p.y - 200, 140, this.H - bh - 140) + Math.sin(now / 220) * 6;
     this._panel(c, x, y, bw, bh, 40, '#fff7c2');
-    this._text(c, '한 걸음 뒤로! 👣', x + bw / 2, y + bh / 2 + 2, 40, '#e8505a');
+    this._text(c, '한 걸음 뒤로!', x + bw / 2, y + bh / 2 + 2, 40, '#e8505a');
   }
 
   _drawDebug(c) {
@@ -811,38 +840,43 @@ function drawSoccerBall(c, x, y, r, rot) {
 }
 
 // 경기장 배경 (한 번만 그려 둠): 하늘 · 관중석 · 광고판 · 잔디 줄무늬 · 페널티 박스
-function buildStadium(W, H) {
-  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+//  VW×VH = 화면 크기, v = 경기장 좌표 → 화면 좌표. 화면에 보이는 경기장 범위(X0~X1, Y0~Y1)를 모두 채움
+function buildStadium(VW, VH, v) {
+  const cv = document.createElement('canvas'); cv.width = VW; cv.height = VH;
   const c = cv.getContext('2d');
-  let g = c.createLinearGradient(0, 0, 0, 120); g.addColorStop(0, '#6cc4ff'); g.addColorStop(1, '#bfe6ff');
-  c.fillStyle = g; c.fillRect(0, 0, W, 140);
+  c.translate(v.x, v.y); c.scale(v.s, v.s);
+  const X0 = -v.x / v.s, X1 = (VW - v.x) / v.s, Y0 = -v.y / v.s, Y1 = (VH - v.y) / v.s, W = X1 - X0;
+  const roof = Math.min(26, Y0 + 130);
+  const g = c.createLinearGradient(0, Y0, 0, roof + 94); g.addColorStop(0, '#6cc4ff'); g.addColorStop(1, '#bfe6ff');
+  c.fillStyle = g; c.fillRect(X0, Y0, W, roof + 114 - Y0);
   // 지붕 + 관중석
-  c.fillStyle = '#2b2f6b'; c.fillRect(0, 26, W, 16);
-  c.fillStyle = '#3b3f8f'; c.fillRect(0, 42, W, 196);
+  c.fillStyle = '#2b2f6b'; c.fillRect(X0, roof, W, 16);
+  c.fillStyle = '#3b3f8f'; c.fillRect(X0, roof + 16, W, 222 - roof);
   let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const crowd = ['#ff6b6b', '#ffd93d', '#4d96ff', '#6bcb77', '#ffffff', '#ff9f1c', '#9b5de5', '#f4c6a5'];
-  for (let y = 54; y < 228; y += 15) {
-    c.fillStyle = 'rgba(255,255,255,0.06)'; c.fillRect(0, y + 6, W, 2);
-    for (let x = 6 + ((y / 15) % 2) * 7; x < W; x += 14) {
+  for (let y = 54 - Math.floor((54 - roof - 28) / 15) * 15; y < 228; y += 15) {
+    c.fillStyle = 'rgba(255,255,255,0.06)'; c.fillRect(X0, y + 6, W, 2);
+    for (let x = 6 + Math.floor(X0 / 14) * 14 + (Math.abs(y / 15) % 2) * 7; x < X1; x += 14) {
       c.fillStyle = crowd[Math.floor(rnd() * crowd.length)];
       c.beginPath(); c.arc(x + rnd() * 3, y + rnd() * 3, 4.6, 0, TAU); c.fill();
     }
   }
   // 광고판 (글자·로고 없이 색 띠만)
   const boards = ['#ff6b6b', '#ffd93d', '#3ecfb2', '#4d96ff', '#9b5de5'];
-  for (let i = 0, x = 0; x < W; i++, x += 128) {
-    c.fillStyle = boards[i % boards.length]; c.fillRect(x, 238, 128, 26);
+  for (let i = Math.floor(X0 / 128); i * 128 < X1; i++) {
+    const x = i * 128;
+    c.fillStyle = boards[((i % 5) + 5) % 5]; c.fillRect(x, 238, 128, 26);
     c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(x + 12, 246, 104, 10);
   }
   // 잔디 (가까울수록 넓은 줄무늬)
   const top = 264, n = 9;
   for (let i = 0; i < n; i++) {
-    const y0 = top + (H - top) * Math.pow(i / n, 1.5), y1 = top + (H - top) * Math.pow((i + 1) / n, 1.5);
-    c.fillStyle = i % 2 ? '#5cb85c' : '#4fa94f'; c.fillRect(0, y0, W, y1 - y0 + 1);
+    const y0 = top + (Math.max(720, Y1) - top) * Math.pow(i / n, 1.5), y1 = top + (Math.max(720, Y1) - top) * Math.pow((i + 1) / n, 1.5);
+    c.fillStyle = i % 2 ? '#5cb85c' : '#4fa94f'; c.fillRect(X0, y0, W, y1 - y0 + 1);
   }
   // 선
   c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineWidth = 4; c.lineJoin = 'round';
-  c.beginPath(); c.moveTo(0, GOAL.bottom); c.lineTo(W, GOAL.bottom); c.stroke();
+  c.beginPath(); c.moveTo(X0, GOAL.bottom); c.lineTo(X1, GOAL.bottom); c.stroke();
   c.beginPath(); c.moveTo(170, GOAL.bottom); c.lineTo(70, 452); c.lineTo(1210, 452); c.lineTo(1110, GOAL.bottom); c.stroke();
   c.beginPath(); c.moveTo(325, GOAL.bottom); c.lineTo(296, 342); c.lineTo(984, 342); c.lineTo(955, GOAL.bottom); c.stroke();
   c.beginPath(); c.ellipse(640, 452, 170, 46, 0, 0, Math.PI); c.stroke();
