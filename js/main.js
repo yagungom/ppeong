@@ -1,6 +1,6 @@
 // 뻥! 승부차기 — 화면 흐름 담당
-import { CONFIG, DIFFICULTY, RULES } from './config.js';
-import { $, $$, el, store, formatNum } from './util.js';
+import { CONFIG, DIFFICULTY } from './config.js';
+import { $, $$, el, store, formatNum, clamp } from './util.js';
 import { Engine } from './game.js';
 import { Sound } from './audio.js';
 import { CameraVision, TouchInput } from './vision.js';
@@ -36,9 +36,10 @@ let wakeLock = null;
 function show(name) {
   $$('.screen').forEach((s) => s.classList.toggle('on', s.id === `scr-${name}`));
   document.body.dataset.screen = name;
+  applyLayout();
 }
 
-// ── 타이틀 ──
+// ── 첫 화면(카메라로·폰으로) → 고르기 팝업 ──
 const teamInput = $('#team');
 const teamErr = $('#team-err');
 const recent = () => store.get('pk.teams.v1', []).filter((t) => typeof t === 'string' && validateName(t).ok).slice(0, 6);
@@ -52,15 +53,41 @@ function renderRecent() {
 function saveRecent(t) { store.set('pk.teams.v1', [t, ...recent().filter((x) => x !== t)].slice(0, 6)); }
 
 function renderMode() {
-  $$('.seg-btn[data-play]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.play === settings.play)));
-  $('#facing-row').hidden = settings.play !== 'camera';
+  $('#facing-row').hidden = $('#setup-privacy').hidden = settings.play !== 'camera';
   $$('.seg-btn[data-facing]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.facing === settings.facing)));
   $$('.seg-btn[data-diff]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.diff === settings.difficulty)));
   checkRotate();
 }
-$$('.seg-btn[data-play]').forEach((b) => b.addEventListener('click', () => { settings.play = b.dataset.play; saveSettings(); renderMode(); }));
+function openSetup(play) { settings.play = play; saveSettings(); renderMode(); show('setup'); }
+$('#btn-cam').addEventListener('click', () => openSetup('camera'));
+$('#btn-phone').addEventListener('click', () => openSetup('touch'));
+$('#btn-setup-back').addEventListener('click', () => show('title'));
 $$('.seg-btn[data-facing]').forEach((b) => b.addEventListener('click', () => { settings.facing = b.dataset.facing; settings.cameraId = ''; saveSettings(); renderMode(); }));
 $$('.seg-btn[data-diff]').forEach((b) => b.addEventListener('click', () => { settings.difficulty = b.dataset.diff; saveSettings(); renderMode(); }));
+// ── 화면 채우기 ──
+//  첫 화면·팝업과 폰 모드: 화면 전체를 씀 (가로·세로 모두)
+//  카메라 모드로 노는 동안: TV 미러링용 16:9 고정
+const stageEl = $('#stage');
+function applyLayout() {
+  const fill = engine.input?.kind !== 'camera';
+  document.body.classList.toggle('fill', fill);
+  let W = CONFIG.W, H = CONFIG.H;
+  if (fill) {
+    const r = stageEl.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      const a = clamp(r.width / r.height, 0.4, 2.5); // 짧은 쪽 = 720
+      if (a >= 1) { H = 720; W = 720 * a; } else { W = 720; H = 720 / a; }
+    }
+  }
+  engine.resize(W, H);
+  checkRotate();
+}
+let layoutRaf = 0;
+function queueLayout() { cancelAnimationFrame(layoutRaf); layoutRaf = requestAnimationFrame(applyLayout); }
+window.addEventListener('resize', queueLayout);
+window.visualViewport?.addEventListener('resize', queueLayout);
+window.addEventListener('orientationchange', () => setTimeout(applyLayout, 250));
+
 teamInput.addEventListener('input', () => { teamErr.textContent = ''; renderRecent(); });
 
 function goTitle() {
@@ -72,7 +99,9 @@ function goTitle() {
   renderRecent(); renderMode();
   show('title');
 }
-$('#start-form').addEventListener('submit', (e) => { e.preventDefault(); startGame(); });
+const backToSetup = () => { goTitle(); show('setup'); };
+$('#btn-start').addEventListener('click', () => startGame());
+teamInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') teamInput.blur(); });
 
 // ── 전체화면 (OS·브라우저별 처리는 fullscreen.js) ──
 const NS = 'http://www.w3.org/2000/svg';
@@ -92,7 +121,6 @@ function renderFsButtons() {
   for (const b of $$('[data-fs]')) {
     b.hidden = hide;
     b.replaceChildren(fsIcon(on));
-    if (b.classList.contains('fs-title')) b.append(el('span', { class: 'fs-label', text: label }));
     b.title = key ? `${label} (${key})` : label;
     b.setAttribute('aria-label', label);
   }
@@ -181,9 +209,8 @@ function showCamError(e) {
   $('#camerr-title').textContent = title; $('#camerr-text').textContent = text;
   show('camerr');
 }
-$('#btn-cancel-load').addEventListener('click', () => { loadCancelled = true; goTitle(); });
+$('#btn-cancel-load').addEventListener('click', () => { loadCancelled = true; backToSetup(); });
 $('#btn-cam-retry').addEventListener('click', () => startGame());
-$('#btn-touch').addEventListener('click', () => startTouchGame());
 $('#btn-cam-home').addEventListener('click', () => goTitle());
 
 // ── 대기실 ──
@@ -194,13 +221,13 @@ function enterLobby() {
   show('lobby');
 }
 $('#btn-go').addEventListener('click', () => { sound.unlock(); toggleCamPicker(false); engine.startCountdown(); });
-$('#btn-lobby-home').addEventListener('click', () => goTitle());
+$('#btn-lobby-home').addEventListener('click', backToSetup);
 
 // 카메라 고르기 (전면·후면·광각 등)
 const FRONT_RE = /front|user|전면|facetime/i, BACK_RE = /back|rear|environment|후면/i;
 function camName(c, i, all) {
   const l = c.label || '';
-  for (const [re, name] of [[FRONT_RE, '🤳 전면'], [BACK_RE, '📷 후면']]) {
+  for (const [re, name] of [[FRONT_RE, '전면'], [BACK_RE, '후면']]) {
     if (re.test(l)) { const same = all.filter((x) => re.test(x.label || '')); return same.length > 1 ? `${name} ${same.indexOf(c) + 1}` : name; }
   }
   return l ? l.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '') : `카메라 ${i + 1}`;
@@ -213,7 +240,7 @@ async function renderCamPicker() {
   cams.forEach((c, i) => {
     const on = c.deviceId === vision?.deviceId;
     list.append(el('button', { type: 'button', class: `cam-item${on ? ' on' : ''}`, onclick: () => switchCamera(c) },
-      el('span', { text: `${on ? '✔ ' : ''}${camName(c, i, cams)}` }), camName(c, i, cams) !== c.label ? el('small', { text: c.label || '' }) : null));
+      el('span', { text: camName(c, i, cams) }), camName(c, i, cams) !== c.label ? el('small', { text: c.label || '' }) : null));
   });
 }
 async function switchCamera(c) {
@@ -260,46 +287,42 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ── 결과 ──
-const resState = { period: 'day', scope: 'local' };
-const diffLabel = (d) => (d === 'baby' ? '🍼 아기 모드' : '🙂 일반');
+const diffLabel = (d) => DIFFICULTY[d].label;
 
 async function showResult(res) {
   lastResult = { ...res, team };
   addLocal({ team, mode: res.difficulty, score: res.score, goals: res.goals, shots: res.shots, corners: res.corners, bestStreak: res.bestStreak, input: res.input });
   const saves = res.results.filter((r) => r === 'save').length;
-  $('#res-team').textContent = team;
-  $('#res-goals').textContent = `${res.goals}골 / ${res.shots}번 · ${diffLabel(res.difficulty)}`;
+  $('#res-label').textContent = res.goals === res.shots ? `${team} · 열 번 모두 골인!` : `${team} · ${res.shots}번 차서 ${res.goals}골`;
   $('#res-score').textContent = formatNum(res.score);
-  $('#res-goal').textContent = `${res.goals}개 (+${formatNum(res.goals * RULES.GOAL_POINTS)})`;
-  $('#res-corner').textContent = res.corners ? `${res.corners}개 (+${formatNum(res.corners * RULES.CORNER_BONUS)})` : '-';
-  $('#res-streak').textContent = res.bestStreak >= 2 ? `${res.bestStreak}연속` : '-';
-  $('#res-save').textContent = saves ? `${saves}번` : '없음 👏';
-  const note = $('#res-online'); note.className = 'res-online';
-  const perfect = res.goals === res.shots ? '🏆 퍼펙트! ' : '';
-  resState.period = 'day';
-  resState.scope = online.enabled ? 'online' : 'local';
+  $('#res-unit').textContent = '점';
+  const stats = [
+    ['골', `${res.goals}개`], ['구석 슛', res.corners ? `${res.corners}개` : '-'], ['연속 골', res.bestStreak >= 2 ? `${res.bestStreak}연속` : '-'],
+    ['키퍼가 막음', saves ? `${saves}번` : '없어요!'], ['난이도', diffLabel(res.difficulty)],
+  ];
+  $('#res-stats').replaceChildren(...stats.map(([k, v]) => el('div', {}, el('span', { class: 'k', text: k }), el('span', { class: 'v', text: v }))));
+  const note = $('#res-online'); note.className = 'r-note';
   show('result');
   setupRetryBubble(res.input);
 
-  if (!online.enabled) note.textContent = `${perfect}💾 이 기기에 기록했어요`;
+  if (!online.enabled) note.textContent = '이 기기에 기록했어요';
   else {
-    note.textContent = '🌐 온라인 랭킹에 등록하는 중…';
+    note.textContent = '온라인 랭킹에 등록하는 중…';
     try {
       const s = await sessionPromise;
       if (!s || s.err) throw s?.err || new Error('offline');
       const r = await online.submit(s.id, res);
-      if (r?.ok) { note.textContent = `${perfect}🎉 온라인 등록! 오늘 기록 ${formatNum(r.day_total)}개 중 ${formatNum(r.day_rank)}등`; note.classList.add('good'); }
-      else note.textContent = `💾 이 기기에만 기록했어요 · ${errorText(r?.reason)}`;
+      if (r?.ok) { note.textContent = `온라인 등록! 오늘 기록 ${formatNum(r.day_total)}개 중 ${formatNum(r.day_rank)}등`; note.classList.add('good'); }
+      else note.textContent = `이 기기에만 기록했어요 · ${errorText(r?.reason)}`;
     } catch (e) {
-      note.textContent = `💾 이 기기에만 기록했어요 · ${errorText(e?.code || e?.message)}`;
+      note.textContent = `이 기기에만 기록했어요 · ${errorText(e?.code || e?.message)}`;
     }
   }
-  renderResultBoard();
 }
 
 function setupRetryBubble(mode) {
   bubble.classList.toggle('touch-mode', mode !== 'camera');
-  $('#scr-result').classList.toggle('cam', mode === 'camera');
+  $('#scr-result').classList.toggle('dim', mode !== 'camera'); // 폰: 가운데 팝업 / 카메라: 아래쪽 카드
   bubble.style.setProperty('--p', '0');
   engine.retryTarget = null;
   if (mode !== 'camera') return;
@@ -311,13 +334,6 @@ function setupRetryBubble(mode) {
 }
 bubble.addEventListener('click', () => retry());
 
-function renderResultBoard() {
-  const r = lastResult; if (!r) return;
-  makeTabs($('#res-period'), PERIODS, resState.period, (v) => { resState.period = v; renderResultBoard(); });
-  makeTabs($('#res-scope'), scopes(), resState.scope, (v) => { resState.scope = v; renderResultBoard(); });
-  loadBoard($('#res-board'), { scope: resState.scope, mode: r.difficulty, input: r.input, period: resState.period, myScore: r.score, myTeam: r.team });
-}
-
 function retry() {
   engine.retryTarget = null;
   if (engine.input) enterLobby(); else goTitle();
@@ -327,12 +343,12 @@ $('#btn-home').addEventListener('click', () => goTitle());
 
 // ── 기록 ──
 const PERIODS = [{ value: 'day', label: '오늘' }, { value: 'week', label: '이번 주' }, { value: 'month', label: '이번 달' }];
-const INPUTS = [{ value: 'camera', label: '📺 카메라' }, { value: 'touch', label: '📱 폰' }];
+const INPUTS = [{ value: 'camera', label: '카메라' }, { value: 'touch', label: '폰' }];
 const scopes = () => [
-  { value: 'online', label: online.enabled ? '🌐 전체' : '🌐 전체 (준비 중)', disabled: !online.enabled },
-  { value: 'local', label: '🏠 우리 기기' },
+  { value: 'online', label: online.enabled ? '전체' : '전체 (준비 중)', disabled: !online.enabled },
+  { value: 'local', label: '우리 기기' },
 ];
-const MODES = Object.entries(DIFFICULTY).map(([value, d]) => ({ value, label: value === 'baby' ? `🍼 ${d.label}` : `🙂 ${d.label}` }));
+const MODES = Object.entries(DIFFICULTY).map(([value, d]) => ({ value, label: d.label }));
 
 function makeTabs(box, items, current, onChange) {
   box.replaceChildren();
@@ -376,6 +392,7 @@ function renderRanking() {
   loadBoard($('#rank-board'), { scope: rankState.scope, mode: rankState.mode, input: rankState.input, period: rankState.period, myScore: mine?.score ?? null, myTeam: mine?.team || team || null });
 }
 $('#btn-rank').addEventListener('click', () => openRanking('title'));
+$('#btn-res-rank').addEventListener('click', () => openRanking('result'));
 $('#rank-back').addEventListener('click', () => show(rankState.from === 'result' ? 'result' : 'title'));
 
 // ── 하는 법 / 설정 ──
@@ -387,7 +404,7 @@ function openSettings() {
   $('#set-sfx').checked = settings.sfx;
   $('#set-quality').value = settings.quality;
   $('#set-debug').checked = settings.debug;
-  $('#set-online').textContent = online.enabled ? '켜짐 ✅' : '꺼짐 (config.js 설정 필요)';
+  $('#set-online').textContent = online.enabled ? '켜짐' : '꺼짐';
   const sel = $('#set-camera');
   sel.replaceChildren(el('option', { value: '', text: settings.facing === 'user' ? '자동 (전면)' : '자동 (후면)' }));
   sel.value = '';
@@ -423,11 +440,11 @@ function confirmDialog(text, fn, back) {
 $('#confirm-yes').addEventListener('click', () => confirmFn?.());
 $('#btn-clear').addEventListener('click', () => confirmDialog('이 기기 기록을 모두 지울까요?', () => clearLocal(), 'settings'));
 
-// ── 세로 화면 안내 (TV·가로 화면용 게임) ──
+// ── 세로 화면 안내 (카메라 모드만. 폰 모드는 세로로도 꽉 차게) ──
 let rotateDismissed = false;
 function checkRotate() {
   const portrait = window.matchMedia('(orientation: portrait)').matches;
-  $('#rotate-hint').hidden = !(portrait && !rotateDismissed);
+  $('#rotate-hint').hidden = !(portrait && !rotateDismissed && engine.input?.kind === 'camera');
 }
 window.matchMedia('(orientation: portrait)').addEventListener?.('change', checkRotate);
 $('#rotate-dismiss').addEventListener('click', () => { rotateDismissed = true; checkRotate(); });
