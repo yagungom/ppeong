@@ -32,7 +32,7 @@ export class VisionCore {
     this.silCv = makeCanvas(SW, SH); this.silCtx = this.silCv.getContext('2d', { willReadFrequently: true });
     this.mask = new Float32Array(SW * SH);
     this.hands = []; this.bodies = []; this.poseSeq = 0; this.people = 0; this.sil = null;
-    this.poseEvery = 1; this.frame = 0; this.lastTs = -1; this.lastPoseTs = -1;
+    this.lastTs = -1; this.lastPoseTs = -1;
     this.segMs = 0; this.poseMs = 0;
     this.close = { on: false, x: 0, y: 0, ratio: 0 };
     // 한 명만 모드(single): 여러 명이 보여도 '차는 사람' 한 명만 골라서 화면·판정에 씀
@@ -62,12 +62,11 @@ export class VisionCore {
 
   // src: 이미 좌우반전·16:9로 잘린 프레임 (자세 인식 크기 PW×PH)
   process(src) {
-    if (this.poser && (this.frame++ % this.poseEvery === 0)) {
+    if (this.poser) { // 한 장도 거르지 않음: 느린 폰에서 거르면 발차기를 놓침
       const t0 = performance.now();
       let ts = t0; if (ts <= this.lastPoseTs) ts = this.lastPoseTs + 1; this.lastPoseTs = ts;
       try { this.poser.detectForVideo(src, ts, (res) => this._onPose(res)); } catch (e) { console.warn('pose error', e); }
       this.poseMs = this.poseMs * 0.85 + (performance.now() - t0) * 0.15;
-      this.poseEvery = this.poseMs > 60 ? 2 : 1;
     }
     this.segCtx.drawImage(src, 0, 0, this.SW, this.SH);
     const t1 = performance.now();
@@ -82,7 +81,7 @@ export class VisionCore {
     this.segMs = this.segMs * 0.85 + (performance.now() - t1) * 0.15;
     return {
       ...out, hands: this.hands, bodies: this.bodies, poseSeq: this.poseSeq, people: this.people, crowd: this.crowd, close: this.close,
-      segMs: this.segMs, poseMs: this.poseMs, poseEvery: this.poseEvery, poseDbg: this.poseDbg,
+      segMs: this.segMs, poseMs: this.poseMs, poseDbg: this.poseDbg,
     };
   }
 
@@ -161,6 +160,23 @@ export class VisionCore {
     return [best];
   }
 
+  // 팔로 가리키는 쪽: 한 팔을 옆으로 뻗으면 왼쪽·오른쪽(화면 기준), 한 손을 머리 위로 들면 가운데
+  //  몸통 길이 기준이라 키가 작은 아이나 멀리 선 사람도 똑같이 됨. 두 팔이 서로 다른 쪽이면 모름(null)
+  _point(lm) {
+    const { W, H } = this, sx = (lm[11].x + lm[12].x) / 2 * W, sy = (lm[11].y + lm[12].y) / 2 * H;
+    const hy = (lm[23].y + lm[24].y) / 2 * H, torso = Math.max(hy - sy, 20);
+    let dir = null, at = null;
+    for (const w of [15, 16]) {
+      if ((lm[w].visibility ?? 1) < 0.35) continue;
+      const x = lm[w].x * W, y = lm[w].y * H, dx = (x - sx) / torso, up = (sy - y) / torso;
+      const d = Math.abs(dx) > 0.85 && up > -0.55 ? (dx < 0 ? 'left' : 'right') : Math.abs(dx) <= 0.85 && y < lm[0].y * H - torso * 0.12 ? 'center' : null;
+      if (!d) continue;
+      if (dir && dir !== d) return null;
+      dir = d; at = { x, y };
+    }
+    return dir && { dir, ...at };
+  }
+
   // 발차기 판정용: 사람마다 엉덩이 가운데, 다리 길이(엉덩이~발목), 두 발 위치
   _body(lm) {
     const { W, H } = this;
@@ -172,10 +188,11 @@ export class VisionCore {
       let x = 0, y = 0; for (const i of pts) { x += lm[i].x; y += lm[i].y; }
       return { x: x / pts.length * W, y: y / pts.length * H, ok: vis(a) > 0.3 || vis(t) > 0.3 };
     });
+    const knees = [25, 26].map((i) => ({ x: lm[i].x * W, y: lm[i].y * H, ok: vis(i) > 0.3 })); // 발이 화면 밖일 때 대신 봄
     const legs = [[23, 25, 27], [24, 26, 28]].filter(([h, k, a]) => vis(h) > 0.3 && vis(k) > 0.3 && vis(a) > 0.3).map(([h, k, a]) => d(h, k) + d(k, a));
     const torso = (d(11, 23) + d(12, 24)) / 2;
     const leg = legs.length ? legs.reduce((s, v) => s + v, 0) / legs.length : torso * 1.15;
-    return { hx: (lm[23].x + lm[24].x) / 2 * W, hy: (lm[23].y + lm[24].y) / 2 * H, leg: Math.max(leg, 20), feet };
+    return { hx: (lm[23].x + lm[24].x) / 2 * W, hy: (lm[23].y + lm[24].y) / 2 * H, leg: Math.max(leg, 20), feet, knees, point: this._point(lm) };
   }
 
   // 작은 캔버스에 R = 뼈대 실루엣, G = 사람 영역(박스)
