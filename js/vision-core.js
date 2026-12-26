@@ -32,7 +32,7 @@ export class VisionCore {
     this.silCv = makeCanvas(SW, SH); this.silCtx = this.silCv.getContext('2d', { willReadFrequently: true });
     this.mask = new Float32Array(SW * SH);
     this.hands = []; this.bodies = []; this.poseSeq = 0; this.people = 0; this.sil = null;
-    this.poseEvery = 1; this.frame = 0; this.lastTs = -1; this.lastPoseTs = -1;
+    this.lastTs = -1; this.lastPoseTs = -1;
     this.segMs = 0; this.poseMs = 0;
     this.close = { on: false, x: 0, y: 0, ratio: 0 };
     // 한 명만 모드(single): 여러 명이 보여도 '차는 사람' 한 명만 골라서 화면·판정에 씀
@@ -62,12 +62,11 @@ export class VisionCore {
 
   // src: 이미 좌우반전·16:9로 잘린 프레임 (자세 인식 크기 PW×PH)
   process(src) {
-    if (this.poser && (this.frame++ % this.poseEvery === 0)) {
+    if (this.poser) { // 한 장도 거르지 않음: 느린 폰에서 거르면 발차기를 놓침
       const t0 = performance.now();
       let ts = t0; if (ts <= this.lastPoseTs) ts = this.lastPoseTs + 1; this.lastPoseTs = ts;
       try { this.poser.detectForVideo(src, ts, (res) => this._onPose(res)); } catch (e) { console.warn('pose error', e); }
       this.poseMs = this.poseMs * 0.85 + (performance.now() - t0) * 0.15;
-      this.poseEvery = this.poseMs > 60 ? 2 : 1;
     }
     this.segCtx.drawImage(src, 0, 0, this.SW, this.SH);
     const t1 = performance.now();
@@ -82,7 +81,7 @@ export class VisionCore {
     this.segMs = this.segMs * 0.85 + (performance.now() - t1) * 0.15;
     return {
       ...out, hands: this.hands, bodies: this.bodies, poseSeq: this.poseSeq, people: this.people, crowd: this.crowd, close: this.close,
-      segMs: this.segMs, poseMs: this.poseMs, poseEvery: this.poseEvery, poseDbg: this.poseDbg,
+      segMs: this.segMs, poseMs: this.poseMs, poseDbg: this.poseDbg,
     };
   }
 

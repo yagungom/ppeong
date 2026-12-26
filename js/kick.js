@@ -54,13 +54,14 @@ export class KickDetector {
     const oy = other && other.knee === knee ? other.p.y : floor;
     const lift = (oy - f.y) / tr.leg * gain;
     let v = 0, sp = 0, up = false, guess = knee;
+    const prev = S[S.length - 2]; // 인식이 아주 느린 기기(초당 5번 아래)는 바로 앞 기록이 0.2초보다 오래됐어도 비교
     for (const q of S) {
-      const dt = (cur.t - q.t) / 1000;
-      if (dt > 0.26 || dt < 0.04) continue;
+      const dt = (cur.t - q.t) / 1000, only = q === prev;
+      if ((dt > 0.26 && !only) || dt < 0.04) continue;
       let r = knee ? q.b.knees?.[i] : q.b.feet[i], g = false;
       if (!r?.ok) { r = { x: f.x, y: q.b.hy + tr.leg * (knee ? 0.5 : 0.95) }; g = true; }
       const k = Math.hypot(f.x - r.x, f.y - r.y) / dt / tr.leg * gain;
-      if (dt <= 0.2 && k > v) { v = k; up = f.y < r.y; guess = knee || g; }
+      if ((dt <= 0.2 || only) && k > v) { v = k; up = f.y < r.y; guess = knee || g; }
       if (dt >= 0.09 && k > sp) sp = k;
     }
     return { v, s: sp || v, lift, x: f.x, y: f.y, up, guess: guess || !other || other.knee !== knee };
