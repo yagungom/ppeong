@@ -35,6 +35,7 @@ export const RULES = Object.freeze({
   CORNER_BONUS: 50,        // 위쪽 구석(왼쪽·오른쪽 + 높게)에 넣으면 추가
   STREAK_BONUS: 20,        // 연속 골: 2연속부터 (연속 수 − 1) × 20 추가
   AIM_HOLD_SEC: 0.5,       // 방향 풍선에 손을 이만큼 대고 있으면 선택
+  AIM_POINT_SEC: 0.7,      // 풍선에 손이 안 닿아도 팔을 그쪽으로 이만큼 뻗고 있으면 선택 (카메라 모드)
   RESULT_SEC: 2.2,         // 골/선방 연출 시간
   ABSENT_PAUSE_MS: 4000,   // 화면에 사람이 없으면 이 시간 뒤 자동 일시정지
 });
@@ -42,11 +43,11 @@ export const RULES = Object.freeze({
 // 발차기 판정 (단위: 다리 길이/초 — 엉덩이~발목 길이를 1로 봄. 멀리 서든 가까이 서든 같은 기준)
 //  trigger: 발이 이보다 빨리 움직이면서 반대쪽 발보다 lift 만큼 올라가면 '슛'
 //  low~high: 이 사이 속도를 0~1 세기로 바꿈 (0 = 땅볼, 0.5 = 가운데 높이, 1 = 위쪽 구석)
-//  over: 이보다 빠르면 크로스바 위로 (일반 모드만)
+//  over: 이보다 빠르면 크로스바 위로. 진짜 발차기는 힘껏 차는 게 재미라 카메라 모드에서는 끔(Infinity). 폰 모드 기준은 game.js 의 _onSwipe
 //  ⚙️ 설정 → '성능 정보 표시'를 켜면 화면에 발 속도가 나오니, 우리 집 아이에 맞게 조절해 보세요.
 export const KICK = Object.freeze({
-  normal: { trigger: 1.2, lift: 0.1, low: 1.2, high: 6.0, over: 8.5 },
-  baby: { trigger: 0.8, lift: 0.05, low: 0.8, high: 4.0, over: Infinity },
+  normal: { trigger: 1.2, lift: 0.1, low: 1.4, high: 6.5, over: Infinity },
+  baby: { trigger: 0.8, lift: 0.05, low: 1.0, high: 5.5, over: Infinity },
   windowMs: 260,           // 슛 시작 뒤 이 시간 동안 가장 빠른 속도를 세기로 씀
   cooldownMs: 900,         // 한 번 찬 뒤 다시 인식하기까지
 });
