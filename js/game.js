@@ -14,6 +14,7 @@ const CONFETTI = ['#ffd93d', '#ff6b6b', '#4d96ff', '#6bcb77', '#9b5de5', '#fffff
 const GOAL = { x0: 400, x1: 880, top: 92, bottom: 292 };
 const GW = GOAL.x1 - GOAL.x0, GH = GOAL.bottom - GOAL.top;
 const KEEPER_STAND_Y = GOAL.bottom - 60; // 키퍼 몸통 가운데 (서 있을 때)
+const GUIDE = 'rgba(255,255,255,0.9)';
 const BALL_R0 = 38, BALL_R1 = 15;        // 공 크기: 발 앞 → 골대
 
 const segDist2 = (px, py, ax, ay, bx, by) => {
@@ -108,6 +109,13 @@ export class Engine {
     return inp.hitTest((x - R.x) / R.s, (y - R.y) / R.s, r / R.s, 2);
   }
 
+  // 풍선에 손이 안 닿아도, 팔을 뻗어 가리키는 쪽 (카메라 모드). { dir, x, y } — x, y 는 손목의 화면 위치
+  pointing() {
+    const inp = this.input; if (inp?.kind !== 'camera' || !inp.poseOk) return null;
+    const p = inp.bodies?.[0]?.point; if (!p) return null;
+    return { dir: p.dir, ...this.toScreen(p.x, p.y) };
+  }
+
   showTitle() { this.reset(); this.state = 'title'; this._updateView(); }
   enterLobby() { this.reset(); this.state = 'lobby'; this._updateView(); this.input?.reselect?.(); this.emit('state', 'lobby'); }
   startCountdown() {
@@ -152,7 +160,7 @@ export class Engine {
       case 'title': this._updateDemo(dt); break;
       case 'lobby': {
         const B = this.lobbyBubble();
-        const hit = this.handHit(B.x, B.y, B.r * 0.85);
+        const hit = this.handHit(B.x, B.y, B.r * 0.85) || this.pointing()?.dir === 'center'; // 아이는 손만 머리 위로 들어도 시작
         const prev = this.startProg;
         this.startProg = clamp(this.startProg + (hit ? dt / 0.9 : -dt / 0.6), 0, 1);
         if (hit && Math.floor(this.startProg * 6) !== Math.floor(prev * 6)) this.sound.tick();
@@ -200,10 +208,15 @@ export class Engine {
     this.kicker.tick(now);
     switch (this.phase) {
       case 'aim': {
-        for (const b of this.balloons()) {
-          const hit = this.handHit(b.x, b.y, b.r * 0.85);
+        const all = this.balloons(), touch = new Set(all.filter((b) => this.handHit(b.x, b.y, b.r * 0.85)).map((b) => b.dir));
+        // 손이 풍선에 닿으면 그 풍선, 안 닿으면 팔이 가리키는 쪽. 골 넣고 만세하던 팔로 골라지지 않게, 팔을 한 번 내린 다음부터 봄
+        const pt = this.pointing();
+        if (!pt && inp?.hands?.length) this.pointReady = true;
+        this.pointAt = !touch.size && this.pointReady ? pt : null;
+        for (const b of all) {
+          const near = touch.has(b.dir), hit = near || this.pointAt?.dir === b.dir;
           const prev = this.aimProg[b.dir];
-          this.aimProg[b.dir] = clamp(prev + (hit ? dt / RULES.AIM_HOLD_SEC : -dt / 0.5), 0, 1);
+          this.aimProg[b.dir] = clamp(prev + (hit ? dt / (near ? RULES.AIM_HOLD_SEC : RULES.AIM_POINT_SEC) : -dt / 0.5), 0, 1);
           if (hit && Math.floor(this.aimProg[b.dir] * 4) !== Math.floor(prev * 4)) this.sound.tick();
           if (this.aimProg[b.dir] >= 1) { this.chooseAim(b.dir); break; }
         }
@@ -222,6 +235,7 @@ export class Engine {
   // ── 차례 진행 ──
   _startAim() {
     this.phase = 'aim'; this.phaseT = 0; this.aim = null; this.aimProg = { left: 0, center: 0, right: 0 };
+    this.pointAt = null; this.pointReady = false;
     this.ball = null; this.shot = null; this.netHit = null; this.keeper.dive = null;
     this.kicker.arm(false); this.kicker.reset();
     this.input?.reselect?.(); // 차례마다 가운데에 선 사람이 차는 사람
@@ -613,6 +627,12 @@ export class Engine {
   }
 
   _drawBalloons(c, now) {
+    // 팔을 뻗어 고르는 중: 손에서 풍선까지 줄로 이어 줌
+    const P = this.pointAt, t = P && this.balloons().find((b) => b.dir === P.dir);
+    if (t) {
+      c.save(); c.lineCap = 'round'; c.setLineDash([2, 22]); c.lineDashOffset = -now / 12; c.lineWidth = 12; c.strokeStyle = GUIDE;
+      c.beginPath(); c.moveTo(P.x, P.y); c.lineTo(t.x, t.y); c.stroke(); c.restore();
+    }
     for (const b of this.balloons()) {
       const p = this.aimProg[b.dir], bob = Math.sin(now / 380 + b.x) * 7, col = DIR_COLOR[b.dir];
       const z = this.zoneRect(b.dir);
@@ -713,12 +733,12 @@ export class Engine {
   _drawPrompt(c, now) {
     let msg = null;
     const cam = this.input?.kind === 'camera';
-    if (this.phase === 'aim') msg = !cam ? '어디로 찰까? 풍선을 눌러요!' : this.input.crowd > 1 && this.phaseT < 2.5 ? '이번엔 가운데 선 사람 차례! 손으로 풍선을 골라요' : '어디로 찰까? 손으로 풍선을 골라요!';
+    if (this.phase === 'aim') msg = !cam ? '어디로 찰까? 풍선을 눌러요!' : this.input.crowd > 1 && this.phaseT < 2.5 ? '이번엔 가운데 선 사람 차례! 팔을 뻗어 풍선을 골라요' : this.phaseT > 5 ? '팔을 옆으로 쭉! 가운데는 손을 머리 위로!' : '어디로 찰까? 팔을 뻗어 풍선을 골라요!';
     else if (this.phase === 'kick') {
       const late = this.phaseT > 6;
       if (cam) {
         const anyFeet = this.input.bodies?.some((b) => b.feet.some((f) => f.ok));
-        msg = !anyFeet ? '발이 안 보여요! 발까지 보이게 뒤로 가 주세요' : late ? '한 발을 앞으로 휙! 세게 차면 높이 날아가요' : `${DIR_LABEL[this.aim]}으로! 공을 뻥 차요!`;
+        msg = !anyFeet ? '발이 안 보여요! 뒤로 가거나 무릎을 높이 차요' : late ? '한 발을 앞으로 휙! 힘껏 차도 괜찮아요' : `${DIR_LABEL[this.aim]}으로! 공을 뻥 차요!`;
       } else msg = late ? '공을 손가락으로 위로 휙 밀어요! 빠를수록 높이' : `${DIR_LABEL[this.aim]}으로! 공을 위로 휙 밀어요`;
     }
     if (!msg) return;
@@ -766,7 +786,7 @@ export class Engine {
       else if (inp.poseOk && !feet) msg = '발이 안 보여요! 폰을 낮게 두거나 뒤로 가 주세요';
       else if (inp.poseOk && !inp.hands.length) msg = '손이 보이게 팔을 들어 주세요';
       else if (inp.crowd > 1) msg = '차는 사람 한 명만 보여요! 차례가 되면 가운데에 서요';
-      else msg = '준비 완료! 손을 들어 노란 풍선을 터치하면 시작';
+      else msg = '준비 완료! 손을 머리 위로 들면 시작해요';
     } else msg = '풍선을 눌러서 시작! (폰 모드)';
     // 아래 모서리 버튼(카메라 바꾸기·바로 시작)과 겹치지 않게 조금 위에
     const tw = msg.length * 31 + 90, k = this._fitW(tw);
