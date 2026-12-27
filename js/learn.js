@@ -10,8 +10,8 @@ export function startLearn(G, opts) {
   const hard = HARD[touch ? 'touch' : 'camera']; let shot = 0, best = 0;
   const ready = (dir) => { shot = 0; best = 0; if (G.phase !== 'kick') { G._startAim(); G.chooseAim(dir); } };
   G.lesson = {
-    shot(power) { shot++; best = Math.max(best, power); if (coach.step?.id === 'power' && power < hard) G.texts.push({ text: '더 세게!', x: 640, y: 420, life: 0, max: 1.4, color: '#ffffff' }); },
-    next() { if (coach.busy) { G._startAim(); if (coach.step.id !== 'aim') G.chooseAim('right'); } else G.phaseT = 0; }, // 공이 다 날아감: 할 일이 남았으면 한 번 더
+    shot(power) { shot++; best = Math.max(best, power); if (coach.step?.id.startsWith('power') && power < hard) G.texts.push({ text: '더 세게!', x: 640, y: 420, life: 0, max: 1.4, color: '#ffffff' }); },
+    next() { if (coach.busy) { G._startAim(); if (!coach.step.id.startsWith('aim')) G.chooseAim('right'); } else G.phaseT = 0; }, // 공이 다 날아감: 할 일이 남았으면 한 번 더
   };
   G._startAim();
   const spot = (p) => ({ x: (p.x * G.view.s + G.view.x) / G.VW, y: (p.y * G.view.s + G.view.y) / G.VH });
@@ -23,11 +23,11 @@ export function startLearn(G, opts) {
   const coach = G.coach = new Coach({
     ...opts, key: KEY, input: touch ? 'touch' : 'camera', here: () => touch || G.input.present,
     steps: [
-      { id: 'aim', say: touch ? '풍선을 톡 눌러 고르세요!' : '팔을 옆으로 쭉 뻗어 골라요!', side: 'R', enter() { if (G.phase !== 'aim') G._startAim(); },
+      { id: touch ? 'aim-touch' : 'aim', say: touch ? '풍선을 톡 눌러 고르세요!' : '팔을 옆으로 쭉 뻗어 골라요!', side: 'R', enter() { if (G.phase !== 'aim') G._startAim(); },
         kid: touch ? null : (q) => ({ shirt: '#ff6b5e', R: at(q, 0.2, [58, 74], 0.7, [96, -8], 1.5, [96, -8], 1.85, [58, 74]), look: at(q, 0.2, 0, 0.6, 0.8, 1.5, 0.8, 1.8, 0) }), prop: (c, q) => { disc(c, 256, 112, 24 + (q > 0.7 && q < 1.5 ? 5 : 0), q > 0.7 && q < 1.5 ? '#ffd23f' : '#74c0fc', 5); },
         finger: touch ? () => spot(G.balloons()[2]) : null, done: () => G.phase !== 'aim', help: () => G.chooseAim('right') },
-      { id: 'kick', say: touch ? '공을 위로 쓱 밀어요!' : '발로 공을 뻥 차요!', side: 'R', enter: () => ready('right'), kid: touch ? null : kick(false), prop: fly(false), finger: touch ? push(230) : null, done: () => shot > 0, help: () => G.shoot(0.5), hold: flying },
-      { id: 'power', say: touch ? '빨리 밀면 높이 날아가요!' : '세게 차면 높이 날아가요!', side: 'R', loop: touch ? 1.2 : 1.9, enter: () => ready('left'), kid: touch ? null : kick(true), prop: fly(true), finger: touch ? push(380) : null, done: () => best >= hard, help: () => G.shoot(0.9), hold: flying },
+      { id: touch ? 'kick-touch' : 'kick', say: touch ? '공을 위로 쓱 밀어 올려요!' : '발로 공을 뻥 차요!', side: 'R', enter: () => ready('right'), kid: touch ? null : kick(false), prop: fly(false), finger: touch ? push(230) : null, done: () => shot > 0, help: () => G.shoot(0.5), hold: flying },
+      { id: touch ? 'power-touch' : 'power', say: touch ? '빨리 밀면 높이 날아가요!' : '세게 차면 높이 날아가요!', side: 'R', loop: touch ? 1.2 : 1.9, enter: () => ready('left'), kid: touch ? null : kick(true), prop: fly(true), finger: touch ? push(380) : null, done: () => best >= hard, help: () => G.shoot(0.9), hold: flying },
     ],
   });
   return coach;
