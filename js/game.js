@@ -54,7 +54,7 @@ export class Engine {
     this.ball = null; this.shot = null; this.lastKick = null; this.netHit = null;
     this.banner = null; this.countT = 0; this.startProg = 0; this.retryProg = 0; this.shake = 0;
     this.absentMs = 0; this.absent = false; this.backMs = 0; this.demoIn = 1.2;
-    this.keeper.dive = null;
+    this.keeper.dive = null; this.lesson = null;
     this.kicker.arm(false); this.kicker.reset();
   }
 
@@ -118,12 +118,14 @@ export class Engine {
 
   showTitle() { this.reset(); this.state = 'title'; this._updateView(); }
   enterLobby() { this.reset(); this.state = 'lobby'; this._updateView(); this.input?.reselect?.(); this.emit('state', 'lobby'); }
-  startCountdown() {
+  // 처음이면 경기 대신 따라 하기부터 (js/learn.js). 다 하면 startCountdown(true) 로 진짜 경기 시작
+  startCountdown(learned = false) {
     if (this.state !== 'lobby') return;
+    if (!learned && this.input && this.wantLearn?.()) { this.reset(); this.state = 'play'; this.emit('learn'); return; }
     this.reset(); this.state = 'countdown'; this.countT = 3.999; this._lastBeep = 4;
     this.emit('countdown'); this.emit('state', 'countdown');
   }
-  pause() { if (this.state === 'play') { this.state = 'paused'; this.kicker.arm(false); this.emit('state', 'paused'); } }
+  pause() { if (this.state === 'play' && !this.lesson) { this.state = 'paused'; this.kicker.arm(false); this.emit('state', 'paused'); } }
   resume() {
     if (this.state !== 'paused') return;
     this.state = 'play'; this._last = performance.now();
@@ -196,8 +198,10 @@ export class Engine {
 
   _updatePlay(dt, now) {
     const inp = this.input;
+    if (this.lesson) this.coach?.update(dt); // 연습 중에는 자리를 비워도 따라 하기가 기다려 줌
+    if (this.state !== 'play') return;
     // 화면에 사람이 없으면 잠시 멈춤 (조준·슛 차례에만)
-    if (inp?.kind === 'camera' && (this.phase === 'aim' || this.phase === 'kick')) {
+    if (!this.lesson && inp?.kind === 'camera' && (this.phase === 'aim' || this.phase === 'kick')) {
       if (!inp.present) { this.absentMs += dt * 1000; this.backMs = 0; }
       else { this.backMs += dt * 1000; if (this.backMs > 600) this.absentMs = 0; }
       if (!this.absent && this.absentMs > RULES.ABSENT_PAUSE_MS) { this.absent = true; this.kicker.arm(false); }
@@ -226,7 +230,7 @@ export class Engine {
       case 'fly': this._updateFlight(dt); break;
       case 'result':
         this._updateFlight(dt);
-        if (this.phaseT >= RULES.RESULT_SEC) this._nextShot();
+        if (this.phaseT >= RULES.RESULT_SEC) { if (this.lesson) this.lesson.next(); else this._nextShot(); }
         break;
       default: break;
     }
@@ -239,6 +243,7 @@ export class Engine {
     this.ball = null; this.shot = null; this.netHit = null; this.keeper.dive = null;
     this.kicker.arm(false); this.kicker.reset();
     this.input?.reselect?.(); // 차례마다 가운데에 선 사람이 차는 사람
+    if (this.lesson) return;
     const nth = ['첫', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'][this.shotIdx] || `${this.shotIdx + 1}`;
     this.banner = { text: `${nth} 번째 슛!`, sub: this.shotIdx === RULES.SHOTS - 1 ? '마지막 슛이에요' : null, t: 0, max: 1.2 };
   }
@@ -292,10 +297,10 @@ export class Engine {
     const d = this.diff;
     power = clamp(power, 0, 1);
     const height = heightOf(power);
-    over = over && d.overBar;
+    over = over && d.overBar && !this.lesson;
     // 키퍼가 뛸 방향: 정해진 확률로 같은 방향, 아니면 나머지 둘 중 하나
     const others = DIRS.filter((x) => x !== aim);
-    const keeperDir = Math.random() < d.sameDir ? aim : choice(others);
+    const keeperDir = !this.lesson && Math.random() < d.sameDir ? aim : choice(others);
     let outcome = 'goal';
     if (over) outcome = 'over';
     else if (keeperDir === aim && Math.random() < d.reach[height]) outcome = 'save';
@@ -319,6 +324,7 @@ export class Engine {
       if (speed != null && this.input?.kind === 'camera') this.maxSpeed = Math.max(this.maxSpeed, speed);
     }
     if (!demo) this.sound.kick(power);
+    if (!demo) this.lesson?.shot(power);
     this._burst(B.x, B.y + 20, 8, ['#ffffff', '#c9f2a0']);
   }
 
@@ -355,9 +361,9 @@ export class Engine {
         if (corner) this.corners++;
         const pts = RULES.GOAL_POINTS + (corner ? RULES.CORNER_BONUS : 0) + (this.streak >= 2 ? (this.streak - 1) * RULES.STREAK_BONUS : 0);
         this.points += pts;
-        this.texts.push({ text: `+${pts}`, x: b.x, y: b.y - 30, life: 0, max: 1.4, color: '#ffd93d' });
+        if (!this.lesson) this.texts.push({ text: `+${pts}`, x: b.x, y: b.y - 30, life: 0, max: 1.4, color: '#ffd93d' });
         const sub = corner ? '구석 슛! 보너스 +50' : this.streak >= 2 ? `${this.streak}연속 골!` : null;
-        this.banner = { text: '골~~~!', sub, t: 0, max: 1.8 };
+        this.banner = { text: '골~~~!', sub: this.lesson ? null : sub, t: 0, max: 1.8 };
         this.shake = 0.25;
       }
       if (!s.demo) this.sound.goal();
@@ -376,7 +382,7 @@ export class Engine {
       this.results.push(s.outcome);
       this.log += s.outcome === 'goal' ? (s.height === 'high' && s.aim !== 'center' ? 'C' : 'G') : s.outcome === 'save' ? 'S' : 'O'; // 서버 점수 검증용
       this.phase = 'result'; this.phaseT = 0;
-      this.emit('shot', s);
+      if (!this.lesson) this.emit('shot', s);
     }
   }
 
@@ -519,8 +525,8 @@ export class Engine {
 
     if (this.state === 'lobby') this._drawLobby(c, now);
     else if (this.state === 'countdown') this._drawCountdown(c);
-    if (['play', 'paused', 'countdown', 'over'].includes(this.state)) this._drawHud(c, now);
-    if (this.state === 'play' && !this.absent) this._drawPrompt(c, now);
+    if (['play', 'paused', 'countdown', 'over'].includes(this.state) && !this.lesson) this._drawHud(c, now);
+    if (this.state === 'play' && !this.absent && !this.lesson) this._drawPrompt(c, now);
     if (this.state === 'play' && (this.phase === 'result' || this.phase === 'fly') && this.lastKick) this._drawPowerGauge(c);
     if (this.state === 'play' && this.absent) this._drawAbsent(c);
     if (inp?.kind === 'camera' && inp.close?.on && ['lobby', 'countdown', 'play'].includes(this.state) && !this.absent) this._drawTooClose(c, now);

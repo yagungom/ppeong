@@ -9,6 +9,8 @@ import { addLocal, localBoard, normalizeOnline, clearLocal } from './ranking.js'
 import { online, errorText } from './api.js';
 import { renderBoard } from './chart.js';
 import * as fs from './fullscreen.js';
+import { wantsPractice, askPractice } from './coach.js';
+import { startLearn, KEY as LEARN } from './learn.js';
 
 const params = new URLSearchParams(location.search);
 const canvas = $('#game');
@@ -267,6 +269,11 @@ function toggleCamPicker(open) {
 }
 $('#btn-cam-switch').addEventListener('click', () => toggleCamPicker());
 
+// ── 따라 하기 (처음 한 번. 카메라와 폰은 따로) ──
+engine.wantLearn = () => wantsPractice(LEARN, engine.input?.kind || 'touch');
+engine.on('learn', () => { show('learn'); startLearn(engine, { host: stageEl, mute: () => !settings.sfx, onDone: () => { engine.enterLobby(); engine.startCountdown(true); } }); });
+$('#btn-practice').addEventListener('click', () => { askPractice(); show('title'); });
+
 // ── 경기 ──
 engine.on('countdown', () => {
   toggleCamPicker(false); show('play');
@@ -284,7 +291,7 @@ $('#btn-pause').addEventListener('click', () => { engine.pause(); show('pause');
 $('#btn-resume').addEventListener('click', () => { engine.resume(); show('play'); });
 $('#btn-quit').addEventListener('click', () => goTitle());
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (engine.state === 'play') { engine.pause(); show('pause'); } }
+  if (document.hidden) { if (engine.state === 'play' && !engine.lesson) { engine.pause(); show('pause'); } }
   else if (engine.input) requestWake();
 });
 
