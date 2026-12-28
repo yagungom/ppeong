@@ -2,6 +2,7 @@
 import { CONFIG, RULES, DIFFICULTY, KICK } from './config.js';
 import { TAU, clamp, lerp, rand, choice, easeOutBack, easeOutCubic, formatNum } from './util.js';
 import { KickDetector, heightOf, HEIGHT_LABEL } from './kick.js';
+import { Juice } from './juice.js';
 
 const FONT = 'Pretendard, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif';
 const INK = '#12264f';
@@ -30,6 +31,7 @@ export class Engine {
     this.sound = sound;
     this.input = null; this.difficulty = 'normal'; this.state = 'title';
     this.parts = []; this.texts = []; this.rings = [];
+    this.juice = new Juice({ ink: INK }); // 차는 순간·골 순간 손맛 (js/juice.js). 경기장 좌표 1280×720
     this.retryTarget = null; this.retryProg = 0;
     this.cb = {}; this.debug = false;
     this.kicker = new KickDetector(KICK.normal, KICK);
@@ -48,7 +50,7 @@ export class Engine {
   emit(name, ...a) { try { this.cb[name]?.(...a); } catch (e) { console.error(e); } }
 
   reset() {
-    this.parts.length = 0; this.texts.length = 0; this.rings.length = 0;
+    this.juice.clear(); this.parts.length = 0; this.texts.length = 0; this.rings.length = 0;
     this.results = []; this.log = ''; this.points = 0; this.streak = 0; this.bestStreak = 0; this.corners = 0; this.maxSpeed = 0;
     this.shotIdx = 0; this.phase = 'aim'; this.phaseT = 0; this.aim = null; this.aimProg = { left: 0, center: 0, right: 0 };
     this.ball = null; this.shot = null; this.lastKick = null; this.netHit = null;
@@ -227,7 +229,7 @@ export class Engine {
         break;
       }
       case 'kick': break; // 발차기는 인식 결과가 올 때 (KickDetector → _onCameraKick)
-      case 'fly': this._updateFlight(dt); break;
+      case 'fly': this._updateFlight(this.juice.time(dt)); break; // 맞는 순간 멈칫
       case 'result':
         this._updateFlight(dt);
         if (this.phaseT >= RULES.RESULT_SEC) { if (this.lesson) this.lesson.next(); else this._nextShot(); }
@@ -326,6 +328,11 @@ export class Engine {
     if (!demo) this.sound.kick(power);
     if (!demo) this.lesson?.shot(power);
     this._burst(B.x, B.y + 20, 8, ['#ffffff', '#c9f2a0']);
+    if (!demo) {
+      this.juice.hit(B.x, B.y, { c: '#ffd23f', p: 0.6 + power * 0.4, word: '뻥!', wc: '#ffd23f', dir: -Math.PI / 2, dy: 0, wl: 0.45 });
+      this.juice.hold(0.05 + power * 0.04);
+      if (this.input?.kind !== 'camera') this.juice.buzz(18);
+    }
   }
 
   _updateFlight(dt) {
@@ -365,12 +372,14 @@ export class Engine {
         const sub = corner ? '구석 슛! 보너스 +50' : this.streak >= 2 ? `${this.streak}연속 골!` : null;
         this.banner = { text: '골~~~!', sub: this.lesson ? null : sub, t: 0, max: 1.8 };
         this.shake = 0.25;
+        this.juice.hit(b.x, b.y, { c: '#ff5a4a', p: 1, dir: -Math.PI / 2 }); this.juice.wave(b.x, b.y, { r: 60, n: 3 });
+        this.juice.hold(0.08); this.juice.cheer(80);
       }
       if (!s.demo) this.sound.goal();
       this._burst(b.x, b.y, s.demo ? 14 : 46);
     } else if (s.outcome === 'save') {
       b.vx = (b.x < 640 ? -1 : 1) * rand(260, 420) * (s.aim === 'center' ? (Math.random() < 0.5 ? -1 : 1) : 1); b.vy = -rand(260, 380);
-      if (!s.demo) { this.streak = 0; this.banner = { text: '선방! 아깝다~', sub: '키퍼가 막았어요', t: 0, max: 1.8 }; }
+      if (!s.demo) { this.streak = 0; this.banner = { text: '선방! 아깝다~', sub: '키퍼가 막았어요', t: 0, max: 1.8 }; this.juice.hit(b.x, b.y, { c: '#7fd0ff', p: 0.7, word: '척!', wc: '#ffffff', dy: 0 }); this.juice.hold(0.06); }
       if (!s.demo) this.sound.save();
       this._burst(b.x, b.y, 12, ['#ffffff', '#ffd93d']);
     } else {
@@ -485,6 +494,7 @@ export class Engine {
     }
   }
   _updateFx(dt) {
+    this.juice.update(dt);
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const p = this.parts[i]; p.life += dt;
       if (p.life > p.max) { this.parts.splice(i, 1); continue; }
@@ -499,6 +509,8 @@ export class Engine {
     const c = this.ctx, inp = this.input, v = this.view;
     c.save();
     if (this.shake > 0) c.translate(rand(-1, 1) * this.shake * 22, rand(-1, 1) * this.shake * 22);
+    this.juice.fit(1280, 720);
+    c.translate(v.x, v.y); c.scale(v.s, v.s); this.juice.push(c); c.scale(1 / v.s, 1 / v.s); c.translate(-v.x, -v.y);
     c.drawImage(this.bg, 0, 0);
     c.translate(v.x, v.y); c.scale(v.s, v.s); // 여기부터 경기장 좌표
     this._drawNet(c);
@@ -520,7 +532,7 @@ export class Engine {
       || (this.state === 'title' && (!this.ball || this.ball.done) && this.demoIn < 1.6);
     if (resting) this._drawBall(c, { x: this.ballPos.x, y: this.ballPos.y, r: BALL_R0, rot: 0 }, true, now);
     if (this.ball && !this.ball.inNet && !(this.state === 'play' && this.phase === 'aim')) this._drawBall(c, this.ball, false);
-    this._drawFx(c);
+    this._drawFx(c); this.juice.draw(c);
     c.restore();
 
     if (this.state === 'lobby') this._drawLobby(c, now);
@@ -542,8 +554,8 @@ export class Engine {
     const hit = this.netHit, age = hit ? this._clock - hit.t : 9;
     const bulge = (x, y) => {
       if (age > 1.2) return [x, y];
-      const dist = Math.hypot(x - hit.x, y - hit.y), k = Math.max(0, 1 - dist / 120) * Math.sin(age * 18) * Math.exp(-age * 3);
-      return [x + (x - hit.x) * k * 0.15, y + (y - hit.y) * k * 0.15 - k * 6];
+      const dist = Math.hypot(x - hit.x, y - hit.y), k = Math.max(0, 1 - dist / 170) * Math.sin(age * 18) * Math.exp(-age * 2.6);
+      return [x + (x - hit.x) * k * 0.3, y + (y - hit.y) * k * 0.3 - k * 16];
     };
     c.beginPath();
     for (let x = x0 + d; x < x1; x += d) { for (let y = top; y <= bottom; y += 10) { const [px, py] = bulge(x, y); if (y === top) c.moveTo(px, py); else c.lineTo(px, py); } }
